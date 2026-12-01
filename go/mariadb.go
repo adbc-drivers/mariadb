@@ -26,7 +26,7 @@ import (
 
 	// The MariaDB wire protocol is implemented by go-sql-driver/mysql, which
 	// registers the internal database/sql driver name "mysql".
-	_ "github.com/go-sql-driver/mysql"
+	mariadbwire "github.com/go-sql-driver/mysql"
 
 	"github.com/adbc-drivers/driverbase-go/driverbase"
 	sqlwrapper "github.com/adbc-drivers/driverbase-go/sqlwrapper"
@@ -714,6 +714,8 @@ func (m *mariaDBTypeConverter) ConvertArrowToGo(arrowArray arrow.Array, index in
 
 // mariadbConnectionImpl extends sqlwrapper connection with MariaDB-specific functionality
 type mariadbConnectionImpl struct {
+	sessionID                      uint64
+	serverUID                      string
 	*sqlwrapper.ConnectionImplBase // Embed sqlwrapper connection for all standard functionality
 
 	version              string
@@ -924,6 +926,13 @@ func (c *mariadbConnectionImpl) NewStatement(ctx context.Context) (adbc.Statemen
 		}
 		return nil, err
 	}
+	if c.sessionID == 0 {
+		var sessionID uint64
+		if err := c.Conn.QueryRowContext(ctx, "SELECT CONNECTION_ID(), @@GLOBAL.server_uid").Scan(&sessionID, &c.serverUID); err != nil {
+			return nil, errors.Join(err, stmt.Close(ctx))
+		}
+		c.sessionID = sessionID
+	}
 	return stmt, nil
 }
 
@@ -1086,4 +1095,17 @@ func NewDriver(alloc memory.Allocator) driverbase.DriverWithContext {
 		adbc.InfoCode(infoSqlIdentifierQuoteChar):   "`",
 	})
 	return driver
+}
+
+func (s *mariadbStatement) InterruptQuery(ctx context.Context, _ context.CancelFunc) error {
+	c := s.Conn.Derived.(*mariadbConnectionImpl)
+	// Check the backend identity in the same command as KILL so a routed
+	// control connection cannot interrupt a session on a different server.
+	query := fmt.Sprintf("IF BINARY @@GLOBAL.server_uid = X'%x' THEN KILL QUERY %d; ELSE SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'server UID mismatch'; END IF", c.serverUID, c.sessionID)
+	_, err := c.Db.ExecContext(ctx, query)
+	var wireErr *mariadbwire.MySQLError
+	if errors.As(err, &wireErr) && wireErr.Number == 1644 {
+		return s.Base().ErrorHelper.InvalidState("control connection reached a different MariaDB server")
+	}
+	return err
 }
