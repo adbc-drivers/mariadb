@@ -34,6 +34,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/extensions"
+	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/go-ext/variant"
 )
@@ -1077,10 +1078,12 @@ func NewDriver(alloc memory.Allocator) driverbase.DriverWithContext {
 		WithStatementFactory(factory).
 		WithErrorInspector(MariaDBErrorInspector{})
 	driver.DriverInfo.MustRegister(map[adbc.InfoCode]any{
-		adbc.InfoDriverName:                       "ADBC Driver Foundry Driver for MariaDB",
-		adbc.InfoVendorSql:                        true,
-		adbc.InfoVendorSubstrait:                  false,
-		adbc.InfoCode(infoSqlIdentifierQuoteChar): "`",
+		adbc.InfoCode(flightsql.SqlInfoSchemaTerm):  "",
+		adbc.InfoCode(flightsql.SqlInfoCatalogTerm): "database",
+		adbc.InfoDriverName:                         "ADBC Driver Foundry Driver for MariaDB",
+		adbc.InfoVendorSql:                          true,
+		adbc.InfoVendorSubstrait:                    false,
+		adbc.InfoCode(infoSqlIdentifierQuoteChar):   "`",
 	})
 	return driver
 }

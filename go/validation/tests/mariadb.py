@@ -47,6 +47,10 @@ class MariaDBQuirks(model.DriverQuirks):
         quirk_bulk_ingest_temporary_shares_namespace=True,
         current_catalog="db",  # MariaDB treats databases as catalogs (also JDBC behavior)
         current_schema="",  # MariaDB has no schema below a database/catalog
+        supported_info_fields={
+            "sql_schema_term": "",
+            "sql_catalog_term": "database",
+        },
         supported_xdbc_fields=["xdbc_nullable", "xdbc_is_nullable"],
     )
     setup = model.DriverSetup(
