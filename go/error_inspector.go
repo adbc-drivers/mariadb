@@ -69,7 +69,7 @@ func (m MariaDBErrorInspector) InspectError(err error, defaultStatus adbc.Status
 			status = adbc.StatusInvalidData
 		case 1205: // ER_LOCK_WAIT_TIMEOUT
 			status = adbc.StatusTimeout
-		case 1213: // ER_LOCK_DEADLOCK
+		case 1213, 1317: // ER_LOCK_DEADLOCK, ER_QUERY_INTERRUPTED
 			status = adbc.StatusCancelled
 		case 1317: // ER_QUERY_INTERRUPTED (KILL QUERY, used by statement Cancel)
 			status = adbc.StatusCancelled
