@@ -17,11 +17,13 @@ package mariadb
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
 
+	"github.com/adbc-drivers/driverbase-go/driverbase"
 	"github.com/adbc-drivers/driverbase-go/sqlwrapper"
 	"github.com/apache/arrow-adbc/go/adbc"
 	mariadb "github.com/go-sql-driver/mysql"
@@ -37,7 +39,18 @@ func NewMariaDBDBFactory() *MariaDBDBFactory {
 	return &MariaDBDBFactory{}
 }
 
-// CreateDB creates a *sql.DB using sql.Open with a MariaDB-specific DSN.
+// thread the raw Connector (which bypasses the pool) to InterruptQuery
+type databaseConnector struct {
+	driver.Connector
+}
+
+func (c databaseConnector) Driver() driver.Driver { return c }
+
+func (c databaseConnector) Open(dsn string) (driver.Conn, error) {
+	return c.Connector.Driver().Open(dsn)
+}
+
+// CreateDB creates a pool using a MariaDB-specific DSN.
 func (f *MariaDBDBFactory) CreateDB(ctx context.Context, driverName string, opts map[string]string, logger *slog.Logger) (*sql.DB, error) {
 	dsn, err := f.BuildMariaDBDSN(opts)
 	if err != nil {
@@ -50,10 +63,12 @@ func (f *MariaDBDBFactory) CreateDB(ctx context.Context, driverName string, opts
 		return nil, err
 	}
 
-	db, err := sql.Open(driverName, dsn)
+	driverbase.DebugAssert(driverName == "mysql", fmt.Sprintf("MariaDBDBFactory expects driverName 'mysql', got %q", driverName))
+	connector, err := (mariadb.MySQLDriver{}).OpenConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
+	db := sql.OpenDB(databaseConnector{connector})
 	db.SetMaxIdleConns(0)
 	return db, nil
 }
