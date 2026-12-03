@@ -17,8 +17,8 @@ module github.com/adbc-drivers/mariadb
 go 1.27.4
 
 require (
-	github.com/adbc-drivers/driverbase-go/driverbase v0.0.0-20261120232206-b3530c1ce383
-	github.com/adbc-drivers/driverbase-go/sqlwrapper v0.0.0-20261120232206-b3530c1ce383
+	github.com/adbc-drivers/driverbase-go/driverbase v0.0.0-20261201024326-cd1c1734a891
+	github.com/adbc-drivers/driverbase-go/sqlwrapper v0.0.0-20261201024326-cd1c1734a891
 	github.com/adbc-drivers/driverbase-go/testutil v0.0.0-20261015034256-4c82882827b5
 	github.com/adbc-drivers/driverbase-go/validation v0.0.0-20261015034256-4c82882827b5
 	github.com/apache/arrow-adbc/go/adbc v1.13.0

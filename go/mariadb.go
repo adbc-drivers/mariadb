@@ -16,6 +16,7 @@ package mariadb
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -26,7 +27,7 @@ import (
 
 	// The MariaDB wire protocol is implemented by go-sql-driver/mysql, which
 	// registers the internal database/sql driver name "mysql".
-	_ "github.com/go-sql-driver/mysql"
+	mariadbwire "github.com/go-sql-driver/mysql"
 
 	"github.com/adbc-drivers/driverbase-go/driverbase"
 	sqlwrapper "github.com/adbc-drivers/driverbase-go/sqlwrapper"
@@ -716,6 +717,8 @@ func (m *mariaDBTypeConverter) ConvertArrowToGo(arrowArray arrow.Array, index in
 type mariadbConnectionImpl struct {
 	*sqlwrapper.ConnectionImplBase // Embed sqlwrapper connection for all standard functionality
 
+	sessionID            uint64
+	serverUID            string
 	version              string
 	zeroDatetimeBehavior zeroDatetimeBehavior
 }
@@ -924,6 +927,17 @@ func (c *mariadbConnectionImpl) NewStatement(ctx context.Context) (adbc.Statemen
 		}
 		return nil, err
 	}
+	if c.sessionID == 0 {
+		var sessionID uint64
+		// N.B. some server versions don't have SERVER_UID
+		const query = `SELECT CONNECTION_ID(), COALESCE((
+			SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES
+			WHERE VARIABLE_NAME = 'SERVER_UID'), '')`
+		if err := c.Conn.QueryRowContext(ctx, query).Scan(&sessionID, &c.serverUID); err != nil {
+			return nil, errors.Join(err, stmt.Close(ctx))
+		}
+		c.sessionID = sessionID
+	}
 	return stmt, nil
 }
 
@@ -1086,4 +1100,34 @@ func NewDriver(alloc memory.Allocator) driverbase.DriverWithContext {
 		adbc.InfoCode(infoSqlIdentifierQuoteChar):   "`",
 	})
 	return driver
+}
+
+func (s *mariadbStatement) InterruptQuery(ctx context.Context, cancelQuery context.CancelFunc) error {
+	c := s.Conn.Derived.(*mariadbConnectionImpl)
+	if c.serverUID == "" {
+		// Server doesn't support SERVER_UID, unblock the client by canceling the reader context
+		cancelQuery()
+		return nil
+	}
+	// Bypass the connection pool
+	control, err := c.Db.Driver().(databaseConnector).Connect(ctx)
+	if err != nil {
+		// Unblock the client (albeit this closes the socket, and makes the connection unusable)
+		cancelQuery()
+		return err
+	}
+	// Check the backend identity in the same command as KILL so a routed
+	// control connection cannot interrupt a session on a different server.
+	query := fmt.Sprintf("IF BINARY @@GLOBAL.server_uid = X'%x' THEN KILL QUERY %d; ELSE SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'server UID mismatch'; END IF", c.serverUID, c.sessionID)
+	_, err = control.(driver.ExecerContext).ExecContext(ctx, query, nil)
+	closeErr := control.Close()
+	if err != nil {
+		// Ditto here
+		cancelQuery()
+	}
+	var wireErr *mariadbwire.MySQLError
+	if errors.As(err, &wireErr) && wireErr.Number == 1644 {
+		return s.Base().ErrorHelper.InvalidState("control connection reached a different MariaDB server")
+	}
+	return errors.Join(err, closeErr)
 }
