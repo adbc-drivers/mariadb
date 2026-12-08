@@ -58,6 +58,34 @@ func TestMariaDBUUIDConversion(t *testing.T) {
 	require.Equal(t, "019f6239-5ae2-77e0-a8e5-ee4bd2bf9158", bound)
 }
 
+func TestMariaDBUint64Conversion(t *testing.T) {
+	converter := makeTypeConverter(zeroDatetimeBehaviorError)
+	field := arrow.Field{Name: "n", Type: arrow.PrimitiveTypes.Uint64, Nullable: true}
+	builder := array.NewUint64Builder(memory.DefaultAllocator)
+	defer builder.Release()
+
+	inserter, err := converter.CreateInserter(&field, builder)
+	require.NoError(t, err)
+
+	// go-sql-driver/mysql >= v1.11.0 returns values above MaxInt64 as []byte.
+	require.NoError(t, inserter.AppendValue([]byte("18446744073709551615")))
+	require.NoError(t, inserter.AppendValue("10000000000000000000"))
+	require.NoError(t, inserter.AppendValue(int64(42)))
+	require.NoError(t, inserter.AppendValue(uint64(7)))
+	require.NoError(t, inserter.AppendValue(nil))
+	require.Error(t, inserter.AppendValue([]byte("not-a-number")))
+	require.Error(t, inserter.AppendValue([]byte("-1")))
+
+	values := builder.NewUint64Array()
+	defer values.Release()
+	require.Equal(t, 5, values.Len())
+	require.Equal(t, uint64(math.MaxUint64), values.Value(0))
+	require.Equal(t, uint64(10000000000000000000), values.Value(1))
+	require.Equal(t, uint64(42), values.Value(2))
+	require.Equal(t, uint64(7), values.Value(3))
+	require.True(t, values.IsNull(4))
+}
+
 func TestMariaDBNativeTypeMappings(t *testing.T) {
 	converter := makeTypeConverter(zeroDatetimeBehaviorError)
 	tests := []struct {
