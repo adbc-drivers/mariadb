@@ -866,6 +866,7 @@ func (s *MariaDBTests) TestSelect() {
 
 type MariaDBTestSuite struct {
 	suite.Suite
+
 	dsn    string
 	mem    *memory.CheckedAllocator
 	ctx    context.Context

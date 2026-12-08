@@ -101,6 +101,7 @@ func parseZeroDatetimeBehavior(value string, errorHelper *driverbase.ErrorHelper
 // MariaDBTypeConverter provides MariaDB-specific type conversion enhancements
 type mariaDBTypeConverter struct {
 	sqlwrapper.DefaultTypeConverter
+
 	zeroDatetimeBehavior zeroDatetimeBehavior
 }
 
@@ -802,6 +803,7 @@ func (f *mariadbConnectionFactory) CreateStatement(stmt *sqlwrapper.StatementImp
 
 type mariadbDatabase struct {
 	*sqlwrapper.DatabaseImplBase
+
 	zeroDatetimeBehavior zeroDatetimeBehavior
 }
 
@@ -839,6 +841,7 @@ func (db *mariadbDatabase) SetOption(ctx context.Context, key, value string) err
 
 type mariadbStatement struct {
 	*sqlwrapper.StatementImplBase
+
 	zeroDatetimeBehavior zeroDatetimeBehavior
 	query                string
 	prepared             bool
