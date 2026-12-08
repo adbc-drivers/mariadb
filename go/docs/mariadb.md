@@ -232,6 +232,21 @@ with dbapi.connect(
     conn.commit()
 ```
 
+### Query cancellation
+
+`AdbcStatementCancel` (for example `cursor.adbc_cancel()` in Python) stops a
+query started with `ExecuteQuery`, while it runs or while its results are
+being read. The driver sends `KILL QUERY` for the connection's session over a
+separate, short-lived connection. Only the running statement is stopped: the
+ADBC connection, its session state and any open transaction remain usable.
+The interrupted operation fails with ADBC `CANCELLED`.
+
+Cancellation is best-effort. A query that has already sent all of its results
+completes normally, and some functions, such as `SLEEP()`, return early
+instead of failing when interrupted. If `KILL QUERY` cannot be sent, the driver
+falls back to closing the session's network connection, which stops the query
+but leaves the ADBC connection unusable.
+
 ### Object metadata
 
 `GetObjects` exposes MariaDB table metadata through the standard ADBC nested

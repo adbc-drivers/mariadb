@@ -758,6 +758,9 @@ type mariadbConnectionImpl struct {
 
 	version              string
 	zeroDatetimeBehavior zeroDatetimeBehavior
+	// connectionID is the server thread ID of the dedicated session, used to
+	// interrupt running queries with KILL QUERY from another connection.
+	connectionID uint64
 }
 
 // implements BulkIngester interface
@@ -787,10 +790,16 @@ func (f *mariadbConnectionFactory) CreateConnection(
 	ctx context.Context,
 	conn *sqlwrapper.ConnectionImplBase,
 ) (sqlwrapper.ConnectionImpl, error) {
+	var connectionID uint64
+	if err := conn.Conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&connectionID); err != nil {
+		return nil, conn.ErrorHelper.WrapIO(err, "failed to get connection ID")
+	}
+
 	// Wrap the pre-built sqlwrapper connection with MariaDB-specific functionality
 	return &mariadbConnectionImpl{
 		ConnectionImplBase:   conn,
 		zeroDatetimeBehavior: conn.Database.Derived.(*mariadbDatabase).zeroDatetimeBehavior,
+		connectionID:         connectionID,
 	}, nil
 }
 
@@ -858,6 +867,28 @@ func (s *mariadbStatement) SetSqlQuery(ctx context.Context, query string) error 
 	s.query = query
 	s.prepared = false
 	return nil
+}
+
+// ExecuteQuery wraps the result reader so that errors raised while reading
+// results, such as ER_QUERY_INTERRUPTED after Cancel, are mapped to ADBC
+// errors like errors returned at execution time.
+func (s *mariadbStatement) ExecuteQuery(ctx context.Context) (array.RecordReader, int64, error) {
+	rdr, rowCount, err := s.StatementImplBase.ExecuteQuery(ctx)
+	if err != nil || rdr == nil {
+		return rdr, rowCount, err
+	}
+	return &mariadbRecordReader{RecordReader: rdr, errorHelper: &s.Base().ErrorHelper}, rowCount, nil
+}
+
+// mariadbRecordReader maps reader errors through the driver's ErrorInspector.
+type mariadbRecordReader struct {
+	array.RecordReader
+
+	errorHelper *driverbase.ErrorHelper
+}
+
+func (r *mariadbRecordReader) Err() error {
+	return r.errorHelper.WrapIO(r.RecordReader.Err(), "failed to read query results")
 }
 
 func (s *mariadbStatement) Prepare(ctx context.Context) error {
