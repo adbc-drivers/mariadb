@@ -333,6 +333,15 @@ func (m *mariaDBTypeConverter) CreateInserter(field *arrow.Field, builder array.
 			return &mariaDBDurationInserter{builder: builder.(*array.DurationBuilder)}, nil
 		}
 		return m.DefaultTypeConverter.CreateInserter(field, builder)
+	case *arrow.Uint64Type:
+		defaultInserter, err := m.DefaultTypeConverter.CreateInserter(field, builder)
+		if err != nil {
+			return nil, err
+		}
+		return &mariadbUint64Inserter{
+			builder:         builder.(*array.Uint64Builder),
+			defaultInserter: defaultInserter,
+		}, nil
 	case *arrow.Date32Type:
 		defaultInserter, err := m.DefaultTypeConverter.CreateInserter(field, builder)
 		if err != nil {
@@ -561,6 +570,36 @@ func (ins *mariadbSpatialInserter) AppendValue(sqlValue any) error {
 		t = t[4:]
 	}
 	ins.builder.Append(t)
+	return nil
+}
+
+// mariadbUint64Inserter handles BIGINT UNSIGNED values that the MySQL driver
+// returns as decimal text. Since go-sql-driver/mysql v1.11.0, text-protocol
+// values above math.MaxInt64 are returned as []byte instead of uint64.
+type mariadbUint64Inserter struct {
+	builder         *array.Uint64Builder
+	defaultInserter sqlwrapper.Inserter
+}
+
+func (ins *mariadbUint64Inserter) AppendValue(sqlValue any) error {
+	var text string
+	switch v := sqlValue.(type) {
+	case []byte:
+		text = string(v)
+	case string:
+		text = v
+	default:
+		return ins.defaultInserter.AppendValue(sqlValue)
+	}
+
+	parsed, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return adbc.Error{
+			Code: adbc.StatusInvalidData,
+			Msg:  fmt.Sprintf("cannot convert %q to uint64: %v", text, err),
+		}
+	}
+	ins.builder.Append(parsed)
 	return nil
 }
 
