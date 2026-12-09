@@ -758,9 +758,11 @@ type mariadbConnectionImpl struct {
 
 	version              string
 	zeroDatetimeBehavior zeroDatetimeBehavior
-	// connectionID is the server thread ID of the dedicated session, used to
-	// interrupt running queries with KILL QUERY from another connection.
-	connectionID uint64
+	// sessionID is the server thread ID of the dedicated session and
+	// serverUID the server's @@server_uid (empty if unavailable). Cancel uses
+	// them to send KILL QUERY to the right session on the right server.
+	sessionID uint64
+	serverUID string
 }
 
 // implements BulkIngester interface
@@ -790,16 +792,22 @@ func (f *mariadbConnectionFactory) CreateConnection(
 	ctx context.Context,
 	conn *sqlwrapper.ConnectionImplBase,
 ) (sqlwrapper.ConnectionImpl, error) {
-	var connectionID uint64
-	if err := conn.Conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&connectionID); err != nil {
-		return nil, conn.ErrorHelper.WrapIO(err, "failed to get connection ID")
+	var sessionID uint64
+	var serverUID string
+	// N.B. some server versions don't have SERVER_UID
+	const identityQuery = `SELECT CONNECTION_ID(), COALESCE((
+		SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES
+		WHERE VARIABLE_NAME = 'SERVER_UID'), '')`
+	if err := conn.Conn.QueryRowContext(ctx, identityQuery).Scan(&sessionID, &serverUID); err != nil {
+		return nil, conn.ErrorHelper.WrapIO(err, "failed to get session identity")
 	}
 
 	// Wrap the pre-built sqlwrapper connection with MariaDB-specific functionality
 	return &mariadbConnectionImpl{
 		ConnectionImplBase:   conn,
 		zeroDatetimeBehavior: conn.Database.Derived.(*mariadbDatabase).zeroDatetimeBehavior,
-		connectionID:         connectionID,
+		sessionID:            sessionID,
+		serverUID:            serverUID,
 	}, nil
 }
 

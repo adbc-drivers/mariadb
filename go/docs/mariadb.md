@@ -241,11 +241,17 @@ separate, short-lived connection. Only the running statement is stopped: the
 ADBC connection, its session state and any open transaction remain usable.
 The interrupted operation fails with ADBC `CANCELLED`.
 
+The `KILL QUERY` is only executed if the control connection reaches the same
+server as the session, verified with `@@server_uid`. Behind a proxy or load
+balancer that routes it to another server, it is refused, so it cannot
+interrupt an unrelated session that has the same connection ID.
+
 Cancellation is best-effort. A query that has already sent all of its results
 completes normally, and some functions, such as `SLEEP()`, return early
-instead of failing when interrupted. If `KILL QUERY` cannot be sent, the driver
-falls back to closing the session's network connection, which stops the query
-but leaves the ADBC connection unusable.
+instead of failing when interrupted. If the server does not expose
+`server_uid`, or `KILL QUERY` cannot be sent or is refused, the driver falls
+back to closing the session's network connection: this stops the query but
+leaves the ADBC connection unusable.
 
 ### Object metadata
 
